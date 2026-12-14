@@ -1,0 +1,7 @@
+
+md_output/
+tests/actual/
+__pycache__/
+*.pyc
+Thumbs.db
+.venv/
