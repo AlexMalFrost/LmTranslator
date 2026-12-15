@@ -1,6 +1,7 @@
 
 md_output/
 tests/actual/
+tests/run/
 __pycache__/
 *.pyc
 Thumbs.db
