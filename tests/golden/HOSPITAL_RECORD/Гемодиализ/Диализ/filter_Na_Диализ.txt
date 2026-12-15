@@ -1,0 +1,1 @@
+{Post / Division / Branch / LpuMain / LpuID} = param(CURRENT_LPU_MAIN) And {PostingDate} >= uqo("Дата с",Const,"DateTime") And {PostingDate} < DateAdd("Day", 1, uqo("Дата по",Const,"DateTime"))
