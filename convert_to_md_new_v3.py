@@ -28,6 +28,9 @@
 # re - для регулярных выражений (парсинг шаблонов, очистка текста)
 import math, os, re
 
+import logging
+logger = logging.getLogger(__name__)
+
 # lru_cache - для кэширования результатов функций (ускорение повторных вызовов)
 from functools import lru_cache
 
@@ -91,6 +94,14 @@ USE_CALAMINE = True
 # ==================== КОНСТАНТЫ ====================
 # Каталоги, которые не обходим вовсе (служебные, виртуальные окружения, выходные)
 SKIP_DIR_NAMES = {".venv", "venv", "__pycache__", ".git", ".obsidian", "graphify-out"}
+
+FILTER_PREFIX = "filter_"
+MD_EXT = ".md"
+TEMP_PREFIX = "~$"
+XLSX_ENGINE_CALAMINE = "calamine"
+XLSX_ENGINE_OPENPYXL = "openpyxl"
+XLS_ENGINE = "xlrd"
+UNSUPPORTED_LEGACY_EXTS = {".doc"}
 
 # Префиксы каталогов, которые пропускаем (например, сама выходная папка)
 SKIP_DIR_PREFIXES = ("md_output",)
@@ -163,7 +174,7 @@ def xlsx_engine() -> str:
     Если USE_CALAMINE=True и python-calamine установлен — используем calamine (быстрее).
     Иначе — openpyxl (стандартный, надежный).
     """
-    return "calamine" if USE_CALAMINE and _calamine_available() else "openpyxl"
+    return XLSX_ENGINE_CALAMINE if USE_CALAMINE and _calamine_available() else XLSX_ENGINE_OPENPYXL
 
 
 @lru_cache(maxsize=None)
@@ -232,7 +243,7 @@ def find_global_filter(file_path: Path) -> str:
     
     Возвращает имя файла без расширения (например, filter_РКОД_ПСА_...).
     """
-    filter_stem = f"filter_{file_path.stem}"
+    filter_stem = f"{FILTER_PREFIX}{file_path.stem}"
     
     # 1) Точный filter_<имя_отчёта>.txt рядом с отчётом
     exact_txt = file_path.parent / f"{filter_stem}.txt"
@@ -260,7 +271,7 @@ def find_global_filter(file_path: Path) -> str:
     
     # 3) Любой filter_* рядом с отчётом — ищем только по названию
     for item in _dir_listing(file_path.parent):
-        if item.name.casefold().startswith("filter_"):
+        if item.name.lower().startswith(FILTER_PREFIX):
             return item.stem
     
     # 4) Ничего не нашли
@@ -353,7 +364,7 @@ def build_frontmatter(
     raw_name = file_path.name
     
     # Определяем, это filter_*.txt (глобальный фильтр)
-    is_filter_txt = file_path.suffix.lower() == ".txt" and raw_name.startswith("filter_")
+    is_filter_txt = file_path.suffix.lower() == ".txt" and raw_name.startswith(FILTER_PREFIX)
     
     # filename: для filter_*.txt — ссылка [[имя без .txt]], иначе — имя как есть
     filename_value = f"[[{file_path.stem}]]"
@@ -382,7 +393,7 @@ def build_frontmatter(
         # Убираем расширение и префикс "filter_" для фильтров
         stem = strip_ext(raw_name)
         if is_filter_txt:
-            stem = stem[len("filter_"):]
+            stem = stem[len(FILTER_PREFIX):]
         
         # Превращаем техническое имя в читаемое
         base_human = humanize(stem)
@@ -473,7 +484,7 @@ def output_path_for(f: Path, sheet_suffix: Optional[str] = None) -> Path:
     - Для txt: <имя>.md
     - Для Excel: <имя>.<лист>.md
     """
-    fname = f.name + (f".{sheet_suffix}" if sheet_suffix else "") + ".md"
+    fname = f.name + (f".{sheet_suffix}" if sheet_suffix else "") + MD_EXT
     
     if OUTPUT_ALONGSIDE:
         # Пишем рядом с исходником
@@ -625,9 +636,9 @@ def _pair_label(header_name: str, value: str) -> str:
 
 
 def _is_xsl(v: str) -> bool:
-    """
-    Проверяет, является ли значение XSL-директивой.
-    """
+    """Только loop/end — для records_block.
+    Не расширять до if/once: это изменит нумерацию xsl_counter
+    и сломает байт-в-байт на существующем корпусе."""
     v = v.lstrip()
     return v.startswith((XSL_LOOP_START, XSL_END))
 
@@ -686,9 +697,9 @@ def read_txt(path: Path) -> str:
 # ==================== EXCEL ====================
 
 def _is_xsl_directive(val: str) -> bool:
-    """
-    Проверяет, является ли значение XSL-директивой (%%#xsl:...).
-    """
+    """Все четыре директивы — для _render_xsl_template_block.
+    Не объединять с _is_xsl: у них разная семантика."""
+    
     v = val.lstrip()
     return (
         v.startswith(XSL_LOOP_START)
@@ -1105,7 +1116,7 @@ def excel_to_md_sheets(path: Path, xls: Optional[pd.ExcelFile] = None) -> list:
     """
     # Если xls не передан — открываем файл
     if xls is None:
-        engine = xlsx_engine() if path.suffix.lower() == ".xlsx" else "xlrd"
+        engine = xlsx_engine() if path.suffix.lower() == ".xlsx" else XLS_ENGINE
         xls = pd.ExcelFile(path, engine=engine)
     
     result = []
@@ -1168,7 +1179,7 @@ def convert(path: Path, xls: Optional[pd.ExcelFile] = None) -> Optional[list]:
             return excel_to_md_sheets(path, xls=xls)
     
     except Exception as e:
-        print(f"  !! Ошибка: {e}")
+        logger.error("Ошибка конвертации %s: %s", path, e)
         return None
 
 
@@ -1225,6 +1236,11 @@ def main():
     Главная функция: обходит файлы, конвертирует их в Markdown, записывает результаты.
     """
     global OUTPUT_DIR, OUTPUT_ALONGSIDE
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
     
     # Если включен режим временных меток — создаем уникальную папку для каждой сессии
     if USE_TIMESTAMPED_OUTPUT:
@@ -1239,13 +1255,13 @@ def main():
         
         OUTPUT_ALONGSIDE = False
     
-    print(f"Главная папка: {ROOT_DIR}")
+    logger.info("Главная папка: %s", ROOT_DIR)
     
     if not OUTPUT_ALONGSIDE:
-        print(f"Выходная папка: {OUTPUT_DIR.name}")
+        logger.info("Выходная папка: %s", OUTPUT_DIR.name)
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     
-    print()
+    logger.info("")
     
     # Собираем все файлы для конвертации
     all_files = list(iter_files(ROOT_DIR))
@@ -1254,11 +1270,21 @@ def main():
         f for f in all_files
         if f.suffix.lower() in SUPPORTED                    # Только поддерживаемые расширения
         and f.name not in SKIP_FILENAMES                    # Не системный мусор
-        and not (SKIP_TEMP and f.name.startswith("~$"))     # Не временные файлы Excel
+        and not (SKIP_TEMP and f.name.startswith(TEMP_PREFIX))     # Не временные файлы Excel
         and (OUTPUT_ALONGSIDE or OUTPUT_DIR not in f.parents)  # Не из выходной папки
     ]
     
-    print(f"Найдено файлов: {len(files)}\n")
+    doc_files = [
+        f for f in all_files
+        if f.suffix.lower() in UNSUPPORTED_LEGACY_EXTS
+        and f.name not in SKIP_FILENAMES
+    ]
+    for f in doc_files:
+        logger.warning(
+            "Пропускаю %s: старый бинарный .doc, python-docx не читает",
+            f.relative_to(ROOT_DIR),
+        )
+    logger.info("Найдено файлов: %d", len(files))
     
     # Счетчики статистики
     written = skipped = failed = 0
@@ -1274,11 +1300,11 @@ def main():
                 try:
                     # Открываем Excel-файл один раз (чтобы не открывать дважды)
                     xls = pd.ExcelFile(
-                        f, engine=xlsx_engine() if f.suffix.lower() == ".xlsx" else "xlrd"
+                        f, engine=xlsx_engine() if f.suffix.lower() == ".xlsx" else XLS_ENGINE
                     )
                     sheet_names = xls.sheet_names
                 except Exception as e:
-                    print(f"!! {f.relative_to(ROOT_DIR)}: {e}")
+                    logger.error("Excel не открыт: %s: %s", f.relative_to(ROOT_DIR), e)
                     failed += 1
                     continue
                 
@@ -1297,7 +1323,7 @@ def main():
                 continue
             
             # 3) Конвертация
-            print(f"-> {f.relative_to(ROOT_DIR)}")
+            logger.info("-> %s", f.relative_to(ROOT_DIR))
             parts = convert(f, xls)
             
             if parts is None:
@@ -1344,20 +1370,19 @@ def main():
                             for old in search_dir.iterdir():
                                 if not old.is_file():
                                     continue
-                                if old.name == f.name + ".md":
+                                if old.name == f.name + MD_EXT:
                                     continue
-                                if not (old.name.startswith(prefix) and old.name.endswith(".md")):
+                                if not (old.name.startswith(prefix) and old.name.endswith(MD_EXT)):
                                     continue
                                 # Если этот .md не в списке ожидаемых — удаляем
                                 if old.resolve() not in expected_paths:
                                     old.unlink()
-                                    print(f"   удалён устаревший {old.name}")
+                                    logger.info("Удалён устаревший %s", old.name)
                     
                     # Предупреждение о legacy-файлах (старый формат: один .md на весь Excel)
-                    legacy = f.with_name(f.name + ".md")
+                    legacy = f.with_name(f.name + MD_EXT)
                     if legacy.exists():
-                        print(f"   ! найден устаревший {legacy.name} — "
-                              f"удалите вручную (теперь пишутся файлы по листам)")
+                        logger.warning("Устаревший legacy %s — удалите вручную (теперь пишутся файлы по листам)", legacy.name)
                 
                 else:
                     # Для txt — один выходной файл
@@ -1375,7 +1400,7 @@ def main():
                     written += 1
             
             except OSError as e:                          # ← ловим только ошибки записи
-                print(f"   !! ошибка записи {f.name}: {e}")
+                logger.error("Ошибка записи %s: %s", f.name, e)
                 failed += 1
                 continue
         
@@ -1385,8 +1410,10 @@ def main():
                 xls.close()
     
     # Итоговая статистика
-    print(f"\nГотово: записано {written} .md, пропущено {skipped} (актуальны), "
-          f"ошибок {failed}.")
+    logger.info(
+        "Готово: записано %d .md, пропущено %d (актуальны), ошибок %d",
+        written, skipped, failed,
+    )
 
 
 if __name__ == "__main__":
