@@ -73,9 +73,6 @@ WIDE_LIMIT = 10
 # MAX_CELL_LEN - максимальная длина ячейки перед обрезкой (защита от гигантских текстов)
 MAX_CELL_LEN = 3000
 
-# USE_TIMESTAMPED_OUTPUT - если True, каждая сессия создает папку с временной меткой
-USE_TIMESTAMPED_OUTPUT = False   # True: каждая сессия -> out_YYYYMMDD_HHMMSS/
-
 # AVOID_OVERWRITE - если True, не перезаписываем существующие .md, а добавляем _2, _3...
 AVOID_OVERWRITE = True
 
@@ -1235,25 +1232,10 @@ def main():
     """
     Главная функция: обходит файлы, конвертирует их в Markdown, записывает результаты.
     """
-    global OUTPUT_DIR, OUTPUT_ALONGSIDE
-
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    
-    # Если включен режим временных меток — создаем уникальную папку для каждой сессии
-    if USE_TIMESTAMPED_OUTPUT:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        OUTPUT_DIR = ROOT_DIR / f"md_output_{ts}"
-        
-        # На случай, если папка уже существует (редко, но возможно)
-        i = 2
-        while OUTPUT_DIR.exists():
-            OUTPUT_DIR = ROOT_DIR / f"md_output_{ts}_{i}"
-            i += 1
-        
-        OUTPUT_ALONGSIDE = False
     
     logger.info("Главная папка: %s", ROOT_DIR)
     
