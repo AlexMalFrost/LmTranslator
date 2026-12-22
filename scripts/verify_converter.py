@@ -27,8 +27,10 @@ def comparable(path: Path) -> bytes:
 
 
 def collect(root: Path) -> dict[str, Path]:
+    # The manifest is converter bookkeeping, not part of the Markdown baseline.
     return {path.relative_to(root).as_posix(): path
-            for path in root.rglob('*') if path.is_file()}
+            for path in root.rglob('*')
+            if path.is_file() and path != root / 'manifest.json'}
 
 
 def compare(actual: Path, expected: Path, label: str) -> bool:
