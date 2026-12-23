@@ -6,7 +6,8 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .config import DEFAULT_LOG_LEVEL, EXCEL_EXTS, SUPPORTED, TEMP_PREFIX, UNSUPPORTED_LEGACY_EXTS, Config, default_config
+from .config import DEFAULT_LOG_LEVEL, DOCX_EXT, EXCEL_EXTS, SUPPORTED, TEMP_PREFIX, UNSUPPORTED_LEGACY_EXTS, Config, default_config
+from .docx_conv import convert_docx
 from .excel_conv import SheetResult, convert_excel
 from .meta import build_frontmatter, strip_ext
 from .paths import _dir_listing, iter_files
@@ -61,7 +62,14 @@ def _relative(path: Path, root: Path) -> str:
 def _normalize(text: str) -> str:
     # Не используем YAML для определения владельца. Сравнение содержимого
     # позволяет обнаружить добавление/удаление фильтра без расширения manifest.
-    return re.sub(r'^converted:.*$', 'converted: IGNORED', text.replace('\r\n', '\n'), flags=re.MULTILINE)
+    text = text.replace('\r\n', '\n')
+    if not text.startswith('---\n'):
+        return text
+    header, delimiter, body = text[4:].partition('\n---\n')
+    if not delimiter:
+        return text
+    header = re.sub(r'^converted:.*$', 'converted: IGNORED', header, flags=re.MULTILINE)
+    return '---\n' + header + delimiter + body
 
 
 def plan_run(cfg: Config) -> RunPlan:
@@ -78,9 +86,14 @@ def plan_run(cfg: Config) -> RunPlan:
         source_key = _relative(source, cfg.root)
         previous = old_manifest.get(source_key, [])
         try:
-            is_excel = source.suffix.lower() in EXCEL_EXTS
-            results = (convert_excel(source, cfg) if is_excel else
-                       [SheetResult(None, strip_ext(source.name), convert_txt(source, cfg), False)])
+            suffix = source.suffix.lower()
+            is_excel = suffix in EXCEL_EXTS
+            if is_excel:
+                results = convert_excel(source, cfg)
+            elif suffix == DOCX_EXT:
+                results = [SheetResult(None, strip_ext(source.name), convert_docx(source, cfg), False)]
+            else:
+                results = [SheetResult(None, strip_ext(source.name), convert_txt(source, cfg), False)]
             if results is None:
                 raise ValueError('Конвертер не вернул результаты')
             active = [result for result in results
@@ -163,7 +176,7 @@ def run(cfg: Config) -> int:
 def parse_config(argv: list[str] | None = None) -> tuple[Config, str]:
     defaults = default_config()
     level = logging.getLevelName(DEFAULT_LOG_LEVEL)
-    parser = argparse.ArgumentParser(description='Конвертация Excel и TXT в Markdown.')
+    parser = argparse.ArgumentParser(description='Конвертация Excel, TXT и DOCX в Markdown.')
     parser.add_argument('--root', type=Path, metavar='PATH', default=defaults.root,
                         help='папка исходников (по умолчанию: корень проекта, не текущая папка)')
     group = parser.add_mutually_exclusive_group()

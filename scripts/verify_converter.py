@@ -70,9 +70,11 @@ def main() -> int:
         baseline = PROJECT / 'tests' / 'baseline' / 'md_output'
         if not golden.is_dir() or not baseline.is_dir() or not collect(baseline):
             raise ValueError('Нет golden-фикстур или непустого tests/baseline/md_output.')
-        with tempfile.TemporaryDirectory(prefix='lmtranslator-stage2-') as directory:
+        # Сокращаем только служебные части пути: вложенность внутри golden
+        # должна остаться неизменной, иначе изменятся метаданные документов.
+        with tempfile.TemporaryDirectory(prefix='d') as directory:
             work = Path(directory)
-            fixture_root = work / golden.name
+            fixture_root = work / 'g'
             stage(golden, fixture_root)
             shutil.copytree(PROJECT / 'converter', fixture_root / 'converter',
                             ignore=shutil.ignore_patterns('__pycache__'))

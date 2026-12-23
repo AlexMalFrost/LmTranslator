@@ -1,0 +1,2 @@
+# DOCX support (stage 4). Existing Excel/TXT dependencies are unchanged.
+python-docx==1.2.0

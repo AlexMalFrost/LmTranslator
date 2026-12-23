@@ -12,8 +12,10 @@ SKIP_DIR_PREFIXES = ("md_output",)
 SKIP_FILENAMES = {"desktop.ini", "Thumbs.db", ".DS_Store"}
 DEFAULT_LOG_LEVEL = logging.INFO
 TXT_EXT = ".txt"
+DOCX_EXT = ".docx"
 EXCEL_EXTS = frozenset({".xlsx", ".xls"})
-SUPPORTED = {".txt", ".xlsx", ".xls"}
+SUPPORTED = {TXT_EXT, DOCX_EXT, *EXCEL_EXTS}
+# DOCX не связывается с соседними глобальными фильтрами.
 FILTER_TARGET_EXTS = {".xlsx", ".xls"}
 UNSUPPORTED_LEGACY_EXTS = {".doc"}
 XSL_LOOP_START = "%%#xsl:for-each"

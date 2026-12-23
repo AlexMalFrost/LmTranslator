@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from .config import Config, FILTER_PREFIX, FILTER_TARGET_EXTS, MD_EXT, TXT_EXT
+from .config import Config, DOCX_EXT, FILTER_PREFIX, FILTER_TARGET_EXTS, MD_EXT, TXT_EXT
 from .paths import find_global_filter
 
 _RE_UQO = re.compile(r'uqo\s*\(\s*"([^"]+)"')
@@ -15,7 +15,7 @@ _RE_WORDS = re.compile(r"[A-Za-zА-Яа-яЁё0-9]{3,}")
 
 
 def strip_ext(name: str) -> str:
-    for ext in (".xlsx", ".xls", TXT_EXT, MD_EXT):
+    for ext in (".xlsx", ".xls", DOCX_EXT, TXT_EXT, MD_EXT):
         if name.lower().endswith(ext):
             return name[:-len(ext)]
     return name
