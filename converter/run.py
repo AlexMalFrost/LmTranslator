@@ -3,7 +3,10 @@
 import argparse
 import logging
 import re
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
+from itertools import repeat
 from pathlib import Path
 
 from .config import DEFAULT_LOG_LEVEL, DOCX_EXT, EXCEL_EXTS, SUPPORTED, TEMP_PREFIX, UNSUPPORTED_LEGACY_EXTS, Config, default_config
@@ -99,6 +102,22 @@ def _process_one(src: Path, cfg: Config) -> ProcessResult:
         return ProcessResult(src, is_excel, [], error=str(exc))
 
 
+def _process_sources(sources: list[Path], cfg: Config) -> Iterator[ProcessResult]:
+    if cfg.workers < 1:
+        raise ValueError('workers должен быть положительным целым числом')
+    if cfg.workers == 1 or not sources:
+        for src in sources:
+            yield _process_one(src, cfg)
+        return
+    try:
+        with ProcessPoolExecutor(max_workers=min(cfg.workers, len(sources))) as pool:
+            # map выдаёт результаты в порядке входных путей, а не завершения задач.
+            yield from pool.map(_process_one, sources, repeat(cfg))
+    except Exception as exc:
+        # Ошибки чтения представлены в ProcessResult. Сбой пула прерывает весь план.
+        raise RuntimeError(f'сбой пула конвертации: {exc}') from exc
+
+
 def plan_run(cfg: Config) -> RunPlan:
     """Прочитать источники и составить окончательный план без операций записи.
 
@@ -109,11 +128,10 @@ def plan_run(cfg: Config) -> RunPlan:
     _dir_listing.cache_clear()
     sources, skipped, failed = [], [], []
     reserved: set[str] = set()
-    for src in discover_sources(cfg):
-        source_key = _relative(src, cfg.root)
-        previous = old_manifest.get(source_key, [])
-        processed = _process_one(src, cfg)
+    for processed in _process_sources(discover_sources(cfg), cfg):
         source = processed.source
+        source_key = _relative(source, cfg.root)
+        previous = old_manifest.get(source_key, [])
         if processed.error is not None:
             logger.error('Ошибка подготовки %s: %s', source.relative_to(cfg.root), processed.error)
             failed.append((source, processed.error))
@@ -196,6 +214,16 @@ def run(cfg: Config) -> int:
     return int(bool(failed))
 
 
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError('ожидается положительное целое число')
+    return number
+
+
 def parse_config(argv: list[str] | None = None) -> tuple[Config, str]:
     defaults = default_config()
     level = logging.getLevelName(DEFAULT_LOG_LEVEL)
@@ -214,6 +242,8 @@ def parse_config(argv: list[str] | None = None) -> tuple[Config, str]:
     sync.add_argument('--resync', dest='resync', action='store_true', help='обновлять отслеживаемый результат при изменении входа')
     sync.add_argument('--no-resync', dest='resync', action='store_false', help='не обновлять существующие выходы; новые/отсутствующие создавать; не чистить')
     parser.set_defaults(resync=None)
+    parser.add_argument('--workers', type=_positive_int, metavar='N', default=defaults.workers,
+                        help=f'число процессов чтения и конвертации (по умолчанию: {defaults.workers}, без пула)')
     parser.add_argument('--log-level', type=str.upper, choices=('DEBUG', 'INFO', 'WARNING', 'ERROR'), default=level,
                         help=f'уровень логирования (по умолчанию: {level})')
     args = parser.parse_args(argv)
@@ -238,7 +268,7 @@ def parse_config(argv: list[str] | None = None) -> tuple[Config, str]:
         parser.error(f'не удалось открыть путь: {exc}')
     manifest_path = root / '.converter' / 'manifest-alongside.json' if alongside else out / 'manifest.json'
     updates = {'output_dir': out, 'output_alongside': alongside, 'manifest_path': manifest_path,
-               'dry_run': args.dry_run, 'overwrite': args.overwrite}
+               'dry_run': args.dry_run, 'overwrite': args.overwrite, 'workers': args.workers}
     if args.use_calamine is not None:
         updates['use_calamine'] = args.use_calamine
     if args.resync is not None:
@@ -253,4 +283,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    # В режиме -m задачи должны ссылаться на импортируемый converter.run,
+    # а не на __main__; это важно при запуске воркеров через spawn.
+    from .run import main as cli_main
+
+    raise SystemExit(cli_main())

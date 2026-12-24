@@ -49,6 +49,7 @@ class Config:
     max_cell_len: int = 3000
     add_semantic_metadata: bool = True
     use_calamine: bool = True
+    workers: int = 1
 
 
 def default_config(root: Optional[Path] = None) -> Config:
