@@ -3,10 +3,11 @@
 import argparse
 import logging
 import re
+from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
-from itertools import repeat
+from itertools import islice
 from pathlib import Path
 
 from .config import DEFAULT_LOG_LEVEL, DOCX_EXT, EXCEL_EXTS, SUPPORTED, TEMP_PREFIX, UNSUPPORTED_LEGACY_EXTS, Config, default_config
@@ -109,10 +110,18 @@ def _process_sources(sources: list[Path], cfg: Config) -> Iterator[ProcessResult
         for src in sources:
             yield _process_one(src, cfg)
         return
+    workers = min(cfg.workers, len(sources))
+    remaining = iter(sources)
     try:
-        with ProcessPoolExecutor(max_workers=min(cfg.workers, len(sources))) as pool:
-            # map выдаёт результаты в порядке входных путей, а не завершения задач.
-            yield from pool.map(_process_one, sources, repeat(cfg))
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            pending = deque(pool.submit(_process_one, src, cfg) for src in islice(remaining, workers))
+            while pending:
+                # Ждём первый исходник, даже если более поздняя задача уже готова.
+                yield pending.popleft().result()
+                # Пополняем окно только после обработки результата родителем.
+                src = next(remaining, None)
+                if src is not None:
+                    pending.append(pool.submit(_process_one, src, cfg))
     except Exception as exc:
         # Ошибки чтения представлены в ProcessResult. Сбой пула прерывает весь план.
         raise RuntimeError(f'сбой пула конвертации: {exc}') from exc
