@@ -45,10 +45,11 @@ def find_global_filter(file_path: Path, cfg: Config, listing=_dir_listing) -> st
 
     for directory in (entity_dir, parent) if entity_dir != parent else (parent,):
         for item in listing(directory):
-            if item.stem.casefold() == filter_stem.casefold():
+            if item.suffix.lower() == TXT_EXT and item.stem.casefold() == filter_stem.casefold():
                 return item.stem
+    # В alongside рядом могут остаться filter_*.txt.md от удалённого TXT.
     for item in listing(parent):
-        if item.name.lower().startswith(FILTER_PREFIX):
+        if item.suffix.lower() == TXT_EXT and item.name.lower().startswith(FILTER_PREFIX):
             return item.stem
     return ""
 
