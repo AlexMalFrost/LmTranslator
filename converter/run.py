@@ -18,6 +18,15 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class ProcessResult:
+    source: Path
+    is_excel: bool
+    results: list[SheetResult]
+    # Пустой список без ошибки — успешная конвертация без выходов.
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class PlannedSource:
     source: Path
     # Готовый текст включает frontmatter: исполнение не пересчитывает метаданные.
@@ -72,6 +81,24 @@ def _normalize(text: str) -> str:
     return '---\n' + header + delimiter + body
 
 
+def _process_one(src: Path, cfg: Config) -> ProcessResult:
+    """Прочитать и конвертировать один исходник, не планируя и не записывая выходы."""
+    suffix = src.suffix.lower()
+    is_excel = suffix in EXCEL_EXTS
+    try:
+        if is_excel:
+            results = convert_excel(src, cfg)
+        elif suffix == DOCX_EXT:
+            results = [SheetResult(None, strip_ext(src.name), convert_docx(src, cfg), False)]
+        else:
+            results = [SheetResult(None, strip_ext(src.name), convert_txt(src, cfg), False)]
+        if results is None:
+            raise ValueError('Конвертер не вернул результаты')
+        return ProcessResult(src, is_excel, results)
+    except Exception as exc:
+        return ProcessResult(src, is_excel, [], error=str(exc))
+
+
 def plan_run(cfg: Config) -> RunPlan:
     """Прочитать источники и составить окончательный план без операций записи.
 
@@ -82,22 +109,18 @@ def plan_run(cfg: Config) -> RunPlan:
     _dir_listing.cache_clear()
     sources, skipped, failed = [], [], []
     reserved: set[str] = set()
-    for source in discover_sources(cfg):
-        source_key = _relative(source, cfg.root)
+    for src in discover_sources(cfg):
+        source_key = _relative(src, cfg.root)
         previous = old_manifest.get(source_key, [])
+        processed = _process_one(src, cfg)
+        source = processed.source
+        if processed.error is not None:
+            logger.error('Ошибка подготовки %s: %s', source.relative_to(cfg.root), processed.error)
+            failed.append((source, processed.error))
+            continue
         try:
-            suffix = source.suffix.lower()
-            is_excel = suffix in EXCEL_EXTS
-            if is_excel:
-                results = convert_excel(source, cfg)
-            elif suffix == DOCX_EXT:
-                results = [SheetResult(None, strip_ext(source.name), convert_docx(source, cfg), False)]
-            else:
-                results = [SheetResult(None, strip_ext(source.name), convert_txt(source, cfg), False)]
-            if results is None:
-                raise ValueError('Конвертер не вернул результаты')
-            active = [result for result in results
-                      if not (is_excel and cfg.skip_empty_sheets and result.is_empty)]
+            active = [result for result in processed.results
+                      if not (processed.is_excel and cfg.skip_empty_sheets and result.is_empty)]
             # Резервирование коммитится только после успешной подготовки источника.
             local_reserved = set(reserved)
             outputs = plan_outputs(source, active, cfg, old_manifest, local_reserved)

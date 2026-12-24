@@ -11,7 +11,7 @@ from openpyxl import Workbook
 
 from converter.config import default_config
 from converter.excel_conv import SheetResult
-from converter.run import execute_plan, plan_run, run
+from converter.run import _process_one, execute_plan, plan_run, run
 from converter.writer import write_md
 
 
@@ -221,6 +221,26 @@ class Stage3Tests(unittest.TestCase):
             self.assertEqual(run(cfg), 0)
             self.assertFalse(old.exists())
             self.assertTrue(manual.exists())
+
+    def test_process_one_distinguishes_empty_result_from_read_failure(self):
+        book = self.root / 'book.xlsx'
+        with patch('converter.run.convert_excel', return_value=[]) as convert:
+            empty = _process_one(book, self.cfg)
+        convert.assert_called_once_with(book, self.cfg)
+        self.assertEqual(empty.source, book)
+        self.assertTrue(empty.is_excel)
+        self.assertEqual(empty.results, [])
+        self.assertIsNone(empty.error)
+
+        with patch('converter.run.convert_excel', side_effect=OSError()):
+            failed = _process_one(book, self.cfg)
+        self.assertEqual(failed.results, [])
+        self.assertEqual(failed.error, '')  # Пустое сообщение всё равно означает ошибку.
+
+        with patch('converter.run.convert_excel', return_value=None):
+            missing = _process_one(book, self.cfg)
+        self.assertEqual(missing.error, 'Конвертер не вернул результаты')
+        self.assertFalse(self.cfg.output_dir.exists())
 
     def test_empty_workbook_tracked(self):
         (self.root / 'book.xlsx').touch()
